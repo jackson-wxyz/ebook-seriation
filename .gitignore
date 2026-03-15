@@ -1,0 +1,7 @@
+__pycache__
+book_cache
+embed_cache
+/output
+/Epub library/*.epub
+/Epub library/*.pdf
+/Epub library/*.mobi
