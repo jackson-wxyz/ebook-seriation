@@ -688,7 +688,7 @@ def plot_umap(books, embeddings, cluster_labels, best_order, filename):
                     bbox=dict(boxstyle='round,pad=0.2', facecolor='white', alpha=0.7, edgecolor='none'))
     for i in range(len(best_order) - 1):
         a, b = best_order[i], best_order[i + 1]
-        ax.annotate('', xy=coords[b], xytext=coords[a],
+        ax.annotate('', xy=coords[b,:2], xytext=coords[a,:2],
                     arrowprops=dict(arrowstyle='->', color='#999', lw=0.8, connectionstyle='arc3,rad=0.05'))
     handles = []
     for c in range(n_clusters):
@@ -927,7 +927,7 @@ def plot_rgb_umap(books, fused, best_order, filename):
     if best_order is not None:
         for i in range(len(best_order) - 1):
             a, b = best_order[i], best_order[i + 1]
-            ax.annotate('', xy=coords[b], xytext=coords[a],
+            ax.annotate('', xy=coords[b, :2], xytext=coords[a, :2],
                         arrowprops=dict(arrowstyle='->', color='#666', lw=0.7,
                                         connectionstyle='arc3,rad=0.05'))
 
