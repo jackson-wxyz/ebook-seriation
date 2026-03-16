@@ -57,12 +57,13 @@ def load_books_and_embeddings():
     fused = cache['fused_emb']
     dist_matrix = cache['dist_matrix']
     cluster_labels = cache['cluster_labels']
+    best_order = cache.get('best_order', None)
 
     with open(RESULTS_PATH) as f:
         results = json.load(f)
 
     print(f"Loaded {len(books)} books, embedding dim={fused.shape[1]}")
-    return books, fused, dist_matrix, results, cluster_labels
+    return books, fused, dist_matrix, results, cluster_labels, best_order
 
 
 # ─── 1. Dimensionality stress analysis ───────────────────────────────────────
@@ -253,10 +254,10 @@ def plot_3d_umap_panels(books, fused, cluster_labels, filename):
 
 # ─── 3. RGB color encoding of extra dimensions ───────────────────────────────
 
-def plot_rgb_umap(books, fused, filename):
+def plot_rgb_umap(books, fused, filename, best_order=None):
     """
     Run 5D UMAP. Plot dims 1-2 as XY position, and encode dims 3-5 as RGB color.
-    This lets you "see" 5 dimensions at once.
+    This lets you "see" 5 dimensions at once. Optionally draws the seriation path.
     """
     n = len(books)
     n_neighbors = min(12, n - 2)
@@ -295,6 +296,16 @@ def plot_rgb_umap(books, fused, filename):
             xytext=(0, 6), textcoords='offset points',
             bbox=dict(boxstyle='round,pad=0.2', facecolor='white', alpha=0.6, edgecolor='none'),
         )
+
+    # Draw seriation path
+    if best_order is not None:
+        for i in range(len(best_order) - 1):
+            a, b = best_order[i], best_order[i + 1]
+            ax.annotate(
+                '', xy=coords[b], xytext=coords[a],
+                arrowprops=dict(arrowstyle='->', color='#666', lw=0.7,
+                                connectionstyle='arc3,rad=0.05'),
+            )
 
     ax.set_xlabel('UMAP Dim 1 (position)', fontsize=11)
     ax.set_ylabel('UMAP Dim 2 (position)', fontsize=11)
@@ -411,7 +422,7 @@ if __name__ == '__main__':
     print("📊 DEEP UMAP VISUALIZATION")
     print("="*70)
 
-    books, fused, dist_matrix, results, cluster_labels = load_books_and_embeddings()
+    books, fused, dist_matrix, results, cluster_labels, best_order = load_books_and_embeddings()
 
     # 1. Dimensionality analysis
     print("\n" + "─"*70)
@@ -430,7 +441,7 @@ if __name__ == '__main__':
     print("\n" + "─"*70)
     print("3. RGB COLOR-ENCODED 5D UMAP")
     print("─"*70)
-    plot_rgb_umap(books, fused, f"{OUTPUT_DIR}/umap_5d_rgb.png")
+    plot_rgb_umap(books, fused, f"{OUTPUT_DIR}/umap_5d_rgb.png", best_order=best_order)
 
     # 4. SPLOM
     print("\n" + "─"*70)

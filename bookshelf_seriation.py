@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Bookshelf Seriation v3: Embed, cluster, and seriate a full library.
+Bookshelf Seriation: Embed, cluster, and seriate a full library.
 
 Embedding backends (configurable):
   - "lmstudio"   : Neural embeddings via LM Studio's OpenAI-compatible API
@@ -16,11 +16,11 @@ Seriation: Greedy NN, Optimal Leaf Ordering, Spectral Fiedler, TSP 2-opt.
 Visualization: Dendrogram, heatmap, UMAP 2D, bookshelf strip.
 
 Usage:
-    python bookshelf_seriation_v3.py                          # default: ensemble
-    python bookshelf_seriation_v3.py --backend lmstudio       # use LM Studio
-    python bookshelf_seriation_v3.py --backend lmstudio --fuse-with-lsa
-    python bookshelf_seriation_v3.py --backend lsa            # lightweight only
-    python bookshelf_seriation_v3.py --list-models            # show LM Studio models
+    python bookshelf_seriation.py                          # default: ensemble
+    python bookshelf_seriation.py --backend lmstudio       # use LM Studio
+    python bookshelf_seriation.py --backend lmstudio --fuse-with-lsa
+    python bookshelf_seriation.py --backend lsa            # lightweight only
+    python bookshelf_seriation.py --list-models            # show LM Studio models
 """
 
 import argparse
@@ -774,21 +774,269 @@ def plot_seriation_quality(books, dist_matrix, seriations, filename):
     print(f"  Saved: {filename}")
 
 
+# ─── Phase 6b: Deep UMAP Visualizations ──────────────────────────────────────
+
+def _try_import_umap():
+    try:
+        import umap
+        return umap
+    except ImportError:
+        print("  umap-learn not installed — skipping UMAP plots")
+        print("  Install with: pip install umap-learn")
+        return None
+
+
+def plot_dimensionality_analysis(fused, dist_matrix, books, filename, max_dims=10):
+    """Measure trustworthiness, stress, and Spearman ρ for 1D through max_dims."""
+    umap_mod = _try_import_umap()
+    if umap_mod is None:
+        return
+    from scipy.stats import spearmanr
+    from sklearn.manifold import trustworthiness
+
+    n = len(books)
+    k_neighbors = min(10, n - 2)
+    orig_condensed = squareform(dist_matrix)
+    dims_to_test = list(range(1, min(max_dims + 1, n)))
+
+    trust_vals, stress_vals, spearman_vals = [], [], []
+
+    print(f"  Dimensionality analysis (1D to {max(dims_to_test)}D):")
+    for nd in dims_to_test:
+        n_neighbors = min(15, n - 2)
+        reducer = umap_mod.UMAP(n_components=nd, n_neighbors=n_neighbors, min_dist=0.2,
+                                metric='cosine', random_state=42, spread=1.5)
+        projected = reducer.fit_transform(fused)
+
+        trust = trustworthiness(fused, projected, n_neighbors=k_neighbors, metric='cosine')
+        proj_dists = pdist(projected, metric='euclidean')
+        orig_norm = orig_condensed / (orig_condensed.max() + 1e-10)
+        proj_norm = proj_dists / (proj_dists.max() + 1e-10)
+        stress = np.sqrt(np.sum((orig_norm - proj_norm)**2) / np.sum(orig_norm**2))
+        rho, _ = spearmanr(orig_condensed, proj_dists)
+
+        trust_vals.append(trust)
+        stress_vals.append(stress)
+        spearman_vals.append(rho)
+        print(f"    {nd}D: trust={trust:.3f}  stress={stress:.3f}  spearman={rho:.3f}")
+
+    fig, axes = plt.subplots(1, 3, figsize=(16, 5))
+    for ax, vals, label, color, title in [
+        (axes[0], trust_vals, 'Trustworthiness', '#2196F3', 'Neighborhood Preservation'),
+        (axes[1], stress_vals, "Kruskal's Stress", '#F44336', 'Distance Distortion (lower = better)'),
+        (axes[2], spearman_vals, 'Spearman ρ', '#4CAF50', 'Distance Rank Correlation'),
+    ]:
+        ax.plot(dims_to_test, vals, 'o-', color=color, linewidth=2, markersize=6)
+        ax.set_xlabel('UMAP Dimensions')
+        ax.set_ylabel(label)
+        ax.set_title(title, fontweight='bold')
+        ax.grid(True, alpha=0.3)
+        for d in [1, 2, 3, 5]:
+            if d <= max(dims_to_test):
+                idx = dims_to_test.index(d)
+                ax.annotate(f'{vals[idx]:.3f}', (d, vals[idx]),
+                           textcoords="offset points", xytext=(0, 10), ha='center', fontsize=8)
+    if trust_vals:
+        axes[0].axhline(y=0.95, color='gray', linestyle='--', alpha=0.4, label='0.95 threshold')
+        axes[0].legend(fontsize=8)
+
+    plt.suptitle('How Much Structure Does Each Dimensionality Capture?', fontsize=14, fontweight='bold', y=1.02)
+    plt.tight_layout()
+    plt.savefig(filename, dpi=150, bbox_inches='tight')
+    plt.close()
+    print(f"  Saved: {filename}")
+
+
+def plot_3d_umap_panels(books, fused, cluster_labels, filename):
+    """Four panels: XY, XZ, YZ, and angled 3D perspective."""
+    umap_mod = _try_import_umap()
+    if umap_mod is None:
+        return
+    from mpl_toolkits.mplot3d import Axes3D
+
+    n = len(books)
+    n_neighbors = min(12, n - 2)
+    reducer = umap_mod.UMAP(n_components=3, n_neighbors=n_neighbors, min_dist=0.2,
+                            metric='cosine', random_state=42, spread=1.5)
+    coords = reducer.fit_transform(fused)
+
+    n_clusters = len(set(cluster_labels))
+    cmap_obj = cm.get_cmap('tab10', max(n_clusters, 10))
+    colors = [cmap_obj(cluster_labels[i] % 10) for i in range(n)]
+
+    fig = plt.figure(figsize=(20, 18))
+    views = [
+        ('UMAP 1 vs UMAP 2 (top-down)', 90, 0),
+        ('UMAP 1 vs UMAP 3 (front)', 0, 0),
+        ('UMAP 2 vs UMAP 3 (side)', 0, 90),
+        ('Perspective view', 25, 45),
+    ]
+    for panel_idx, (title, elev, azim) in enumerate(views):
+        ax = fig.add_subplot(2, 2, panel_idx + 1, projection='3d')
+        ax.view_init(elev=elev, azim=azim)
+        ax.scatter(coords[:, 0], coords[:, 1], coords[:, 2],
+                   c=colors, s=60, alpha=0.85, edgecolors='black', linewidths=0.3)
+        for i, book in enumerate(books):
+            ax.text(coords[i, 0], coords[i, 1], coords[i, 2],
+                    f'  {book.short_title[:20]}', fontsize=4.5, alpha=0.8)
+        ax.set_xlabel('UMAP 1', fontsize=9)
+        ax.set_ylabel('UMAP 2', fontsize=9)
+        ax.set_zlabel('UMAP 3', fontsize=9)
+        ax.set_title(title, fontsize=12, fontweight='bold', pad=10)
+        ax.tick_params(labelsize=7)
+
+    plt.suptitle('3D UMAP Projection — Four Views', fontsize=16, fontweight='bold')
+    plt.tight_layout(rect=[0, 0.03, 1, 0.96])
+    plt.savefig(filename, dpi=150, bbox_inches='tight')
+    plt.close()
+    print(f"  Saved: {filename}")
+
+
+def plot_rgb_umap(books, fused, best_order, filename):
+    """5D UMAP: dims 1-2 as position, dims 3-5 as RGB color, with seriation path."""
+    umap_mod = _try_import_umap()
+    if umap_mod is None:
+        return
+
+    n = len(books)
+    n_neighbors = min(12, n - 2)
+    reducer = umap_mod.UMAP(n_components=5, n_neighbors=n_neighbors, min_dist=0.2,
+                            metric='cosine', random_state=42, spread=1.5)
+    coords = reducer.fit_transform(fused)
+
+    normed = np.zeros_like(coords)
+    for d in range(coords.shape[1]):
+        mn, mx = coords[:, d].min(), coords[:, d].max()
+        normed[:, d] = (coords[:, d] - mn) / (mx - mn) if mx - mn > 1e-10 else 0.5
+
+    rgb_colors = np.column_stack([normed[:, 2], normed[:, 3], normed[:, 4]])
+    rgb_colors = 0.15 + 0.7 * rgb_colors
+
+    fig, axes = plt.subplots(1, 2, figsize=(22, 10))
+    ax = axes[0]
+    ax.scatter(coords[:, 0], coords[:, 1], c=rgb_colors, s=120,
+               edgecolors='black', linewidths=0.4, alpha=0.9, zorder=3)
+
+    for i, book in enumerate(books):
+        ax.annotate(book.short_title[:22], (coords[i, 0], coords[i, 1]),
+                    fontsize=5.5, ha='center', va='bottom',
+                    xytext=(0, 6), textcoords='offset points',
+                    bbox=dict(boxstyle='round,pad=0.2', facecolor='white', alpha=0.6, edgecolor='none'))
+
+    # Draw seriation path
+    if best_order is not None:
+        for i in range(len(best_order) - 1):
+            a, b = best_order[i], best_order[i + 1]
+            ax.annotate('', xy=coords[b], xytext=coords[a],
+                        arrowprops=dict(arrowstyle='->', color='#666', lw=0.7,
+                                        connectionstyle='arc3,rad=0.05'))
+
+    ax.set_xlabel('UMAP Dim 1 (position)', fontsize=11)
+    ax.set_ylabel('UMAP Dim 2 (position)', fontsize=11)
+    ax.set_title('5D UMAP: Dims 1-2 as position, Dims 3-5 as RGB color', fontsize=13, fontweight='bold')
+
+    legend_text = ("Color encoding:\n"
+                   "  Red channel   = UMAP Dim 3\n"
+                   "  Green channel = UMAP Dim 4\n"
+                   "  Blue channel  = UMAP Dim 5\n\n"
+                   "Similar colors = similar along\n"
+                   "dimensions 3, 4, and 5")
+    ax.text(0.02, 0.02, legend_text, transform=ax.transAxes, fontsize=8,
+            verticalalignment='bottom',
+            bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8), fontfamily='monospace')
+
+    # Color key panel
+    ax2 = axes[1]
+    grid_size = 20
+    for b_level, y_offset, b_label in [(0.2, 0, 'Low Dim5'), (0.5, grid_size + 2, 'Mid Dim5'),
+                                        (0.85, 2 * (grid_size + 2), 'High Dim5')]:
+        for ri in range(grid_size):
+            for gi in range(grid_size):
+                r = 0.15 + 0.7 * (ri / (grid_size - 1))
+                g = 0.15 + 0.7 * (gi / (grid_size - 1))
+                b = 0.15 + 0.7 * b_level
+                ax2.add_patch(plt.Rectangle((ri, gi + y_offset), 1, 1,
+                              facecolor=(r, g, b), edgecolor='none'))
+        ax2.text(grid_size / 2, y_offset - 1.5, b_label, ha='center', fontsize=9, fontweight='bold')
+
+    ax2.set_xlim(-2, grid_size + 2)
+    ax2.set_ylim(-3, 3 * (grid_size + 2))
+    ax2.set_xlabel('← Low Dim 3     High Dim 3 →', fontsize=9)
+    ax2.set_ylabel('← Low Dim 4     High Dim 4 →', fontsize=9)
+    ax2.set_title('RGB Color Key', fontsize=13, fontweight='bold')
+    ax2.set_aspect('equal')
+    ax2.tick_params(labelbottom=False, labelleft=False)
+
+    plt.tight_layout()
+    plt.savefig(filename, dpi=150, bbox_inches='tight')
+    plt.close()
+    print(f"  Saved: {filename}")
+
+
+def plot_splom(books, fused, cluster_labels, filename):
+    """Scatter Plot Matrix: every pair of UMAP dims 1-4."""
+    umap_mod = _try_import_umap()
+    if umap_mod is None:
+        return
+
+    n = len(books)
+    n_neighbors = min(12, n - 2)
+    reducer = umap_mod.UMAP(n_components=4, n_neighbors=n_neighbors, min_dist=0.2,
+                            metric='cosine', random_state=42, spread=1.5)
+    coords = reducer.fit_transform(fused)
+
+    n_dims = 4
+    n_clusters = len(set(cluster_labels))
+    cmap_obj = cm.get_cmap('tab10', max(n_clusters, 10))
+    colors = [cmap_obj(cluster_labels[i] % 10) for i in range(n)]
+
+    fig, axes = plt.subplots(n_dims, n_dims, figsize=(18, 18))
+    for row in range(n_dims):
+        for col in range(n_dims):
+            ax = axes[row][col]
+            if row == col:
+                for c in sorted(set(cluster_labels)):
+                    mask = [i for i in range(n) if cluster_labels[i] == c]
+                    ax.hist(coords[mask, row], bins=15, alpha=0.6, color=cmap_obj(c % 10))
+                ax.set_ylabel('Count' if col == 0 else '')
+            else:
+                ax.scatter(coords[:, col], coords[:, row], c=colors,
+                           s=25, alpha=0.7, edgecolors='black', linewidths=0.2)
+                for i in range(0, n, max(1, n // 12)):
+                    ax.annotate(books[i].short_title[:15], (coords[i, col], coords[i, row]),
+                                fontsize=4, alpha=0.6, ha='center', xytext=(0, 3), textcoords='offset points')
+            if row == n_dims - 1:
+                ax.set_xlabel(f'UMAP Dim {col + 1}', fontsize=9)
+            else:
+                ax.set_xticklabels([])
+            if col == 0:
+                ax.set_ylabel(f'UMAP Dim {row + 1}', fontsize=9)
+            else:
+                ax.set_yticklabels([])
+            ax.tick_params(labelsize=6)
+
+    plt.suptitle('Scatter Plot Matrix: UMAP Dimensions 1–4', fontsize=16, fontweight='bold')
+    plt.tight_layout(rect=[0, 0, 1, 0.97])
+    plt.savefig(filename, dpi=150, bbox_inches='tight')
+    plt.close()
+    print(f"  Saved: {filename}")
+
+
 # ─── Main Pipeline ────────────────────────────────────────────────────────────
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Bookshelf Seriation v3: embed, cluster, and seriate your library.",
+        description="Bookshelf Seriation: embed, cluster, and seriate your library.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python bookshelf_seriation_v3.py                              # default ensemble (LSA + Doc2Vec)
-  python bookshelf_seriation_v3.py --backend lmstudio           # neural embeddings via LM Studio
-  python bookshelf_seriation_v3.py --backend lmstudio --fuse-with-lsa
-  python bookshelf_seriation_v3.py --backend lsa                # fast, lightweight
-  python bookshelf_seriation_v3.py --model embeddinggemma-300m-GGUF --max-chars 6000
-  python bookshelf_seriation_v3.py --list-models                # show available LM Studio models
-  python bookshelf_seriation_v3.py --lmstudio-url http://192.168.10.75:1234/v1
+  python bookshelf_seriation.py                              # default ensemble (LSA + Doc2Vec)
+  python bookshelf_seriation.py --backend lmstudio           # neural embeddings via LM Studio
+  python bookshelf_seriation.py --backend lmstudio --fuse-with-lsa
+  python bookshelf_seriation.py --backend lsa                # fast, lightweight
+  python bookshelf_seriation.py --model embeddinggemma-300m-GGUF --max-chars 6000
+  python bookshelf_seriation.py --list-models                # show available LM Studio models
+  python bookshelf_seriation.py --lmstudio-url http://192.168.10.75:1234/v1
         """,
     )
     parser.add_argument('--backend', choices=['lmstudio', 'doc2vec', 'lsa', 'ensemble'],
@@ -850,7 +1098,7 @@ def main():
         print(f"Cleared {len(files)} cached embeddings from {EMBED_CACHE_DIR}")
 
     print("=" * 70)
-    print(f"📚  BOOKSHELF SERIATION v3 — Backend: {args.backend.upper()}")
+    print(f"📚  BOOKSHELF SERIATION — Backend: {args.backend.upper()}")
     if args.backend == 'lmstudio':
         print(f"    Model: {args.model}")
         print(f"    Max chars/chunk: {args.max_chars}")
@@ -1002,6 +1250,20 @@ def main():
     plot_bookshelf_strip(books, best_order, cluster_results['hier_labels'], boundaries,
                          os.path.join(output_dir, 'bookshelf_strip.png'))
     plot_seriation_quality(books, dist_matrix, seriations, os.path.join(output_dir, 'seriation_quality.png'))
+
+    # Deep UMAP visualizations (gracefully skipped if umap-learn not installed)
+    if _try_import_umap() is not None:
+        print("  Generating deep UMAP visualizations...")
+        plot_dimensionality_analysis(fused_emb, dist_matrix, books,
+                                     os.path.join(output_dir, 'dimensionality_analysis.png'))
+        plot_3d_umap_panels(books, fused_emb, cluster_results['hier_labels'],
+                            os.path.join(output_dir, 'umap_3d_panels.png'))
+        plot_rgb_umap(books, fused_emb, best_order,
+                      os.path.join(output_dir, 'umap_5d_rgb.png'))
+        plot_splom(books, fused_emb, cluster_results['hier_labels'],
+                   os.path.join(output_dir, 'umap_splom_4d.png'))
+    else:
+        print("  ⚠ Skipping deep UMAP plots (install umap-learn to enable)")
 
     # ── Save JSON + embeddings pickle ────────────────────────────────
     results = {
