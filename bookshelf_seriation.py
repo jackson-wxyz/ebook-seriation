@@ -101,7 +101,8 @@ MIN_CHUNK_WORDS = 100
 # coherent context per call. The --max-chars flag controls this directly.
 
 # ── Clustering ──
-MAX_K = 12
+MIN_K = 5
+MAX_K = 15
 
 for d in [OUTPUT_DIR, CACHE_DIR, EMBED_CACHE_DIR]:
     os.makedirs(d, exist_ok=True)
@@ -491,11 +492,11 @@ def compute_distance_matrix(embeddings):
     return dist
 
 
-def find_optimal_k(embeddings, max_k=MAX_K):
+def find_optimal_k(embeddings, max_k=MAX_K, min_k = MAX_K):
     n = len(embeddings)
     max_k = min(max_k, n - 1)
     scores = {}
-    for k in range(2, max_k + 1):
+    for k in range(min_k, max_k + 1):
         km = KMeans(n_clusters=k, random_state=42, n_init=10)
         labels = km.fit_predict(embeddings)
         if len(set(labels)) < 2:
