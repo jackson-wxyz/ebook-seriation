@@ -74,9 +74,9 @@ CACHE_DIR = DIR + "/book_cache"
 EMBED_CACHE_DIR = DIR + "/embed_cache"
 
 # ── LM Studio connection (matches tab-triage config pattern) ──
-LM_STUDIO_BASE_URL = "http://192.168.10.75:1234/v1" #or "http://localhost:1234/v1"
+LM_STUDIO_BASE_URL = "http://127.0.0.1:1234/v1"  # the desktop llama.cpp router (llm-modes/llm-server.ps1); from the laptop: http://192.168.10.99:1234/v1
 LM_STUDIO_API_KEY = "sk-lm-FaiipYw6:FVNsw8bZvEgxp61tn10X"  # default; override if you've set one
-EMBEDDING_MODEL = "text-embedding-jina-embeddings-v5-text-nano-clustering" # or embeddinggemma-300m-GGUF
+EMBEDDING_MODEL = "jina-v5-nano"  # router id (was LM Studio's "text-embedding-jina-embeddings-v5-text-nano-clustering"); or "embeddinggemma"
 MAX_EMBED_CHARS = 24000   # 24000 for Jina v5 Nano; 6000 for EmbeddingGemma 300m
 REQUEST_DELAY = 0.05      # seconds between API calls (be kind to GPU)
 MAX_RETRIES = 3
